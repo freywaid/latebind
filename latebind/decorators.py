@@ -4,7 +4,6 @@ Decorators to inject or compose arguments at function call time
 #
 # decorators to compose arguments
 #
-import asyncio
 import contextlib
 import copy
 import functools
@@ -50,7 +49,7 @@ def composes(*composer_args, **composer_kwargs):
             ba = sig.bind(*args, **kwargs)
             return _build_bound_compose(ba, bc)
 
-        if not asyncio.iscoroutinefunction(fn):
+        if not inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             def _fn(*args, **kwargs):
                 b_args, b_kwargs = _compose(*args, **kwargs)
@@ -94,7 +93,7 @@ def composes_ctx(*composer_args, **composer_kwargs):
             ba = sig.bind(*args, **kwargs)
             return _build_bound_compose(ba, bc)
 
-        if not asyncio.iscoroutinefunction(fn):
+        if not inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             def _fn(*args, **kwargs):
                 with contextlib.ExitStack() as stack:
@@ -149,7 +148,6 @@ def _build_bound_inject(ba, bc):
 def injects(*injector_args, **injector_kwargs):
     """
     Injects arguments into decorated function
-
     >>> @injects(arg1=lambda: 7, arg2=6, arg3=5)
     ... def foo(arg1, arg2, arg3='ignored'):
     ...     return arg1, arg2, arg3
@@ -167,7 +165,7 @@ def injects(*injector_args, **injector_kwargs):
         bc = sig.bind_partial(*(_bindwrap(a) for a in injector_args),
                 **{k: _bindwrap(v) for k, v in injector_kwargs.items()})
 
-        if not asyncio.iscoroutinefunction(fn):
+        if not inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             def _fn(*args, **kwargs):
                 ba = sig.bind_partial(*args, **kwargs)
@@ -193,12 +191,11 @@ def injects(*injector_args, **injector_kwargs):
 def injects_ctx(*injector_args, **injector_kwargs):
     """
     Injects context-wrapped arguments into decorated function
-
     >>> import contextlib
     >>> @contextlib.contextmanager
     ... def ctx():
     ...     yield 7
-    >>> @injects.ctx(arg1=ctx)
+    >>> @injects_ctx(arg1=ctx)
     ... def foo(arg1):
     ...     return arg1
     >>> foo()
@@ -216,7 +213,7 @@ def injects_ctx(*injector_args, **injector_kwargs):
                 return stack.enter_context(r)
             return await stack.enter_async_context(r)
 
-        if not asyncio.iscoroutinefunction(fn):
+        if not inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             def _fn(*args, **kwargs):
                 with contextlib.ExitStack() as stack:
@@ -244,3 +241,162 @@ def injects_ctx(*injector_args, **injector_kwargs):
 
 
 injects.ctx = injects_ctx
+
+
+#
+# surjects decorator (permits interdependent args)
+#
+def _build_bound_surject(ba, bc, surjections):
+    def _resolve(a, found):
+        if not isinstance(a, _bindwrap):
+            return a, False, False
+        return a.val(*found), True, a.val
+
+    bb = type(ba)(ba.signature, copy.copy(ba.arguments))
+    bb.arguments |= bc.arguments
+
+    # find surjected values
+    # note iterative resolution is not permitted, however you can have multiple decorators
+    found = []
+    for k in surjections:
+        if isinstance(k, int):
+            item = ba.args[k]
+        elif k in ba.arguments:
+            item = ba.arguments[k]
+        else:
+            item = ba.kwargs[k]
+        found.append(item)
+        assert not isinstance(item, _bindwrap)
+
+    args = (_resolve(v, found) for v in bb.args)
+    kwargs = ((k, _resolve(v, found)) for k, v in bb.kwargs.items())
+    return args, kwargs
+
+
+def surjects(surjections, *surjector_args, **surjector_kwargs):
+    """
+    Surject incoming arguments
+
+    Positional surjection
+    >>> @surjects('y', lambda y: f'hello{y}')
+    ... def foo(*args, **kwargs):
+    ...     return args, kwargs
+    >>> foo(1, y=2)
+    (('hello2',), {'y': 2})
+
+    Keyword-arg surjection
+    >>> @surjects('y', x=lambda y: y+1)
+    ... def foo(x, y, *args, **kwargs):
+    ...     return x, y
+    >>> foo(1, 1, 'me', ignored=7)
+    (2, 1)
+
+    Keyword-arg surjection + composition
+    >>> @surjects(['x', 'y'], x=lambda x, y: x+y+1)
+    ... def foo(x, y, *args, **kwargs):
+    ...     return x, y
+    >>> foo(1, 1, 'me', ignored=7)
+    (3, 1)
+
+    Transitive
+    >>> @injects(mode=lambda: 'hello')
+    ... @surjects('mode', lambda mode: dict(val=mode))
+    ... def bar(session=None, mode=None):
+    ...     return session
+    >>> bar()
+    {'val': 'hello'}
+    """
+    if isinstance(surjections, str):
+        surjections = (surjections,)
+    assert surjections
+
+    def _decorator(fn):
+        sig = inspect.signature(fn)
+        bc = sig.bind_partial(*(_bindwrap(a) for a in surjector_args),
+                **{k: _bindwrap(v) for k, v in surjector_kwargs.items()})
+
+        def _compose(*args, **kwargs):
+            ba = sig.bind(*args, **kwargs)
+            return _build_bound_surject(ba, bc, surjections)
+
+        if not inspect.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            def _fn(*args, **kwargs):
+                b_args, b_kwargs = _compose(*args, **kwargs)
+                args = [v for v, _, _ in b_args]
+                kwargs = {k: v for k, (v, _, _) in b_kwargs}
+                ba = sig.bind(*args, **kwargs)
+                return fn(*ba.args, **ba.kwargs)
+        else:
+            @functools.wraps(fn)
+            async def _fn(*args, **kwargs):
+                b_args, b_kwargs = _compose(*args, **kwargs)
+                args = [await v if inspect.iscoroutine(awt) else v for v, _, awt in b_args]
+                kwargs = {k: await v if inspect.iscoroutine(awt) else v \
+                        for k, (v, _, awt) in b_kwargs}
+                ba = sig.bind(*args, **kwargs)
+                return await fn(*ba.args, **ba.kwargs)
+
+        return _fn
+    return _decorator
+
+
+def surjects_ctx(surjections, *surjector_args, **surjector_kwargs):
+    """
+    Surjects context-wrapped arguments into decorated function
+
+    >>> import contextlib
+    >>> @contextlib.contextmanager
+    ... def ctx(mode):
+    ...     yield f'ctx-{mode}'
+
+    >>> @surjects_ctx('mode', arg1=lambda mode: ctx(mode))
+    ... def foo(arg1, mode=None):
+    ...     return arg1
+    >>> foo(mode='hello')
+    'ctx-hello'
+    """
+    if isinstance(surjections, str):
+        surjections = (surjections,)
+    assert surjections
+
+    def _decorator(fn):
+        sig = inspect.signature(fn)
+        bc = sig.bind_partial(*(_bindwrap(a) for a in surjector_args),
+                **{k: _bindwrap(v) for k, v in surjector_kwargs.items()})
+
+        async def _enter(stack, r, called, awt):
+            if not called:
+                return r
+            if not hasattr(r, '__aenter__'):
+                return stack.enter_context(r)
+            return await stack.enter_async_context(r)
+
+        if not inspect.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            def _fn(*args, **kwargs):
+                with contextlib.ExitStack() as stack:
+                    ba = sig.bind_partial(*args, **kwargs)
+                    b_args, b_kwargs = _build_bound_surject(ba, bc, surjections)
+                    args = [stack.enter_context(v) if cld else v \
+                            for v, cld, _ in b_args]
+                    kwargs = {k: stack.enter_context(v) if cld else v \
+                            for v, cld, _ in b_kwargs}
+                    ba = sig.bind_partial(*args, **kwargs)
+                    return fn(*ba.args, **ba.kwargs)
+        else:
+            @functools.wraps(fn)
+            async def _fn(*args, **kwargs):
+                found = {}
+                async with contextlib.AsyncExitStack() as stack:
+                    ba = sig.bind_partial(*args, **kwargs)
+                    b_args, b_kwargs = _build_bound_surject(ba, bc, surjections)
+                    args = [await _enter(stack, *b) for b in b_args]
+                    kwargs = {k: await _enter(stack, *b) for k, b in b_kwargs}
+                    ba = sig.bind_partial(*args, **kwargs)
+                    return await fn(*ba.args, **ba.kwargs)
+        return _fn
+    return _decorator
+
+
+surjects.ctx = surjects_ctx

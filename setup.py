@@ -4,7 +4,7 @@ with open("README.md", "rt") as f:
     long_description = f.read()
 
 setuptools.setup(
-    name="injects",
+    name="latebind",
     version="0.0.1",
     author="Frey Waid",
     author_email="logophage1@gmail.com",
@@ -12,7 +12,7 @@ setuptools.setup(
     license="MIT license",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/freywaid/injects",
+    url="https://github.com/freywaid/latebind",
     packages=setuptools.find_packages(),
     classifiers=[
         "Development Status :: 3 - Alpha",

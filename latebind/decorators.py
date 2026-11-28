@@ -61,9 +61,9 @@ def composes(*composer_args, **composer_kwargs):
             @functools.wraps(fn)
             async def _fn(*args, **kwargs):
                 b_args, b_kwargs = _compose(*args, **kwargs)
-                args = [await v if inspect.iscoroutine(awt) else v for v, _, awt in b_args]
-                kwargs = {k: await v if inspect.iscoroutine(awt) else v \
-                        for k, (v, _, awt) in b_kwargs}
+                args = [await v if cld and inspect.iscoroutine(v) else v for v, cld, _ in b_args]
+                kwargs = {k: await v if cld and inspect.iscoroutine(v) else v \
+                        for k, (v, cld, _) in b_kwargs}
                 ba = sig.bind(*args, **kwargs)
                 return await fn(*ba.args, **ba.kwargs)
 
@@ -179,9 +179,9 @@ def injects(*injector_args, **injector_kwargs):
             async def _fn(*args, **kwargs):
                 ba = sig.bind_partial(*args, **kwargs)
                 b_args, b_kwargs = _build_bound_inject(ba, bc)
-                args = [await v if inspect.iscoroutine(awt) else v for v, _, awt in b_args]
-                kwargs = {k: await v if inspect.iscoroutine(awt) else v \
-                        for k, (v, _, awt) in b_kwargs}
+                args = [await v if cld and inspect.iscoroutine(v) else v for v, cld, _ in b_args]
+                kwargs = {k: await v if cld and inspect.iscoroutine(v) else v \
+                        for k, (v, cld, _) in b_kwargs}
                 ba = sig.bind_partial(*args, **kwargs)
                 return await fn(*ba.args, **ba.kwargs)
         return _fn
@@ -222,7 +222,7 @@ def injects_ctx(*injector_args, **injector_kwargs):
                     args = [stack.enter_context(v) if cld else v \
                             for v, cld, _ in b_args]
                     kwargs = {k: stack.enter_context(v) if cld else v \
-                            for v, cld, _ in b_kwargs}
+                            for k, (v, cld, _) in b_kwargs}
                     ba = sig.bind_partial(*args, **kwargs)
                     return fn(*ba.args, **ba.kwargs)
         else:
@@ -331,9 +331,9 @@ def surjects(surjections, *surjector_args, **surjector_kwargs):
             @functools.wraps(fn)
             async def _fn(*args, **kwargs):
                 b_args, b_kwargs = _compose(*args, **kwargs)
-                args = [await v if inspect.iscoroutine(awt) else v for v, _, awt in b_args]
-                kwargs = {k: await v if inspect.iscoroutine(awt) else v \
-                        for k, (v, _, awt) in b_kwargs}
+                args = [await v if cld and inspect.iscoroutine(v) else v for v, cld, _ in b_args]
+                kwargs = {k: await v if cld and inspect.iscoroutine(v) else v \
+                        for k, (v, cld, _) in b_kwargs}
                 ba = sig.bind(*args, **kwargs)
                 return await fn(*ba.args, **ba.kwargs)
 
@@ -381,7 +381,7 @@ def surjects_ctx(surjections, *surjector_args, **surjector_kwargs):
                     args = [stack.enter_context(v) if cld else v \
                             for v, cld, _ in b_args]
                     kwargs = {k: stack.enter_context(v) if cld else v \
-                            for v, cld, _ in b_kwargs}
+                            for k, (v, cld, _) in b_kwargs}
                     ba = sig.bind_partial(*args, **kwargs)
                     return fn(*ba.args, **ba.kwargs)
         else:
